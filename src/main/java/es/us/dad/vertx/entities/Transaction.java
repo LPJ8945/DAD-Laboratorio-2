@@ -103,4 +103,12 @@ public class Transaction {
     public String toString() {
         return String.format("[%s] %s -> %s : %d BTC", transactionId, sender, receiver, amount);
     }
+
+    /**
+     * Comprueba si esta transacción es la recompensa del minero (Coinbase).
+     * En blockchain, la transacción 0 no tiene un emisor real.
+     */
+    public boolean isCoinbase() {
+        return sender == null || "0".equals(sender) || "COINBASE".equals(sender) || "Network".equals(sender);
+    }
 }
