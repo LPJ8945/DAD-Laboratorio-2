@@ -162,7 +162,7 @@ public class BlockChain {
         }
         return true;
     }
-
+// probando git hub si funciona bien
     public List<Block> getChain() {
         return chain;
     }
