@@ -6,13 +6,17 @@ import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.*;
 import io.vertx.core.parsetools.RecordParser;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+
 import io.vertx.core.Promise;
 
 public class P2PConnectionManager extends AbstractVerticle {
 
+    public final static int PROTO_VERSION = 1;
+
     private int listenPort;
     // Lista de sockets activos (nuestros "vecinos")
-    private final List<NetSocket> activeSockets = new ArrayList<>();
+    private final ConcurrentHashMap<String, NetSocket> activeSockets = new ConcurrentHashMap<>();
 
     // --- GOSSIP SEEN CACHE ---
     // Usamos un Set respaldado por un Mapa LRU (Least Recently Used)
@@ -109,9 +113,6 @@ public class P2PConnectionManager extends AbstractVerticle {
                 System.out.println("✅ Conectado exitosamente a " + address);
                 NetSocket socket = res.result();
                 handleSocketConnection(socket);
-
-                // Enviar Handshake inicial al conectar
-                sendHandshake(socket);
             } else {
                 System.err.println("❌ No se pudo conectar a " + address);
             }
@@ -121,11 +122,11 @@ public class P2PConnectionManager extends AbstractVerticle {
     // --- GESTIÓN DE SOCKETS Y FRAMING ---
     private void handleSocketConnection(NetSocket socket) {
         // Añadir a lista de activos
-        activeSockets.add(socket);
+        activeSockets.put(socket.remoteAddress().toString(), socket);
 
         // Gestionar desconexión
         socket.closeHandler(v -> {
-            activeSockets.remove(socket);
+            activeSockets.remove(socket.remoteAddress().toString());
             System.out.println("❌ Conexión cerrada con " + socket.remoteAddress());
             // Reconexión solo si somos el cliente (tenemos semilla configurada)
             String seed = config().getString("p2p.seed.ip", "");
@@ -187,6 +188,9 @@ public class P2PConnectionManager extends AbstractVerticle {
         });
 
         socket.handler(parser);
+
+        //Enviar handshake inicial al conectar o recibir conexión
+        sendHandshake(socket);
     }
 
     // --- PROCESADO DE MENSAJES (GOSSIP LOGIC) ---
@@ -199,7 +203,12 @@ public class P2PConnectionManager extends AbstractVerticle {
             // 1. HANDSHAKE (Caso especial, no se difunde)
             if ("HANDSHAKE".equals(type)) {
                 int remotePort = msg.getJsonObject("data").getInteger("listenPort");
+                int version = msg.getJsonObject("data").getInteger("version");
                 System.out.println("🤝 Handshake recibido de " + originSocket.remoteAddress().host() + ":" + remotePort);
+                if (version != PROTO_VERSION) {
+                    System.out.println("🤝 versión " + version + " incompatible, rechazando conexión");
+                    originSocket.close();
+                }
                 return;
             }
 
@@ -249,13 +258,9 @@ public class P2PConnectionManager extends AbstractVerticle {
             seenMessagesCache.add(msgId);
         }
 
-        // PREPARAR BUFFER BINARIO
-        Buffer payload = Buffer.buffer(msg.encode());
-        Buffer frame = Buffer.buffer();
-        frame.appendInt(payload.length()); // Cabecera
-        frame.appendBuffer(payload);       // Cuerpo
+        Buffer frame = frameMsg(msg);
 
-        for (NetSocket socket : activeSockets) {
+        for (NetSocket socket : activeSockets.values()) {
             if (socket.equals(excludeSocket)) continue;
 
             if (!socket.writeQueueFull()) {
@@ -267,17 +272,34 @@ public class P2PConnectionManager extends AbstractVerticle {
         }
     }
 
+    private void unicastMessage(JsonObject msg, NetSocket socket) {
+        Buffer frame = frameMsg(msg);
+
+        if (!socket.writeQueueFull()) {
+            socket.write(frame).onFailure(err -> {
+                System.err.println("🔥 Write falló para " + socket.remoteAddress() + ": " + err.getMessage());
+                err.printStackTrace();
+            });
+        }
+    }
+
+    private Buffer frameMsg(JsonObject msg) {
+        // PREPARAR BUFFER BINARIO
+        Buffer payload = Buffer.buffer(msg.encode());
+        Buffer frame = Buffer.buffer();
+        frame.appendInt(payload.length()); // Cabecera
+        frame.appendBuffer(payload);       // Cuerpo
+        return frame;
+    }
+
     // --- UTILS ---
     private void sendHandshake(NetSocket socket) {
         JsonObject handshake = new JsonObject()
                 .put("type", "HANDSHAKE")
                 .put("data", new JsonObject()
                         .put("listenPort", this.listenPort)
-                        .put("version", 1));
+                        .put("version", PROTO_VERSION));
 
-        // Escribimos directamente usando framing manual (podríamos reutilizar método auxiliar)
-        Buffer payload = Buffer.buffer(handshake.encode());
-        Buffer frame = Buffer.buffer().appendInt(payload.length()).appendBuffer(payload);
-        socket.write(frame);
+        unicastMessage(handshake, socket);
     }
 }
