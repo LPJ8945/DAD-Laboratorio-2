@@ -21,4 +21,24 @@ public class BusAddresses {
 
     // Publicar aquí para que P2PConnectionManager haga broadcast a todos los vecinos
     public static final String BROADCAST_REQUEST = "p2p.action.broadcast";
+
+    // -- Peer Manager --
+
+    // Publicar aquí para que PeerManager establezca una conexión
+    public static final String CONNECT_PEER_REQUEST = "peer.action.connect";
+
+    // Publicar aquí para que PeerManager cierre una conexión
+    public static final String DISCONNECT_PEER_REQUEST = "peer.action.disconnect";
+
+    // Notificación de conexión con un peer
+    public static final String CONNECT_PEER = "peer.event.connect";
+
+    // Notificación de desconexión con un peer
+    public static final String DISCONNECT_PEER= "peer.event.disconnect";
+
+    // Recibido un mensaje desde un par de la red
+    public static final String RECEIVE_MSG = "peer.incoming.msg";
+
+    // Enviar un mensaje a uno o todos los pares
+    public static final String SEND_MSG = "peer.send.msg";
 }
