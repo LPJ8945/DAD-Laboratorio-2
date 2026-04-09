@@ -9,7 +9,16 @@ import io.vertx.core.net.*;
 import io.vertx.core.parsetools.RecordParser;
 
 import java.util.concurrent.ConcurrentHashMap;
+/*
 
+Anter, El timer estaba dentro de `handleSocketConnection`, que es el método que se ejecuta cada vez que un peer se conecta.
+Con 10 peers tendrías 10 timers independientes, cada uno enviando pings por separado.
+Además había un error usaba activeSockets.cotains(socket) para comprobar si el socket sigue vivo, pero 'contains' en un 'ConcurrentHashMap' que
+comprueba claves no valores, así que no funcionaría .
+
+- Ahora el timer esta en el start() que se ejeucuta una vez al arrancar el verticle
+- cada 5 secs el timer recorre el activesockets y hace ping a todos a la vez
+ */
 public class PeerManager extends AbstractVerticle {
     // Lista de sockets activos (nuestros "vecinos")
     private final ConcurrentHashMap<String, NetSocket> activeSockets = new ConcurrentHashMap<>();
@@ -34,6 +43,25 @@ public class PeerManager extends AbstractVerticle {
 
         vertx.eventBus().consumer(BusAddresses.SEND_MSG, msg -> {
             sendMessage((JsonObject) msg.body());
+        });
+
+//-----------       CAMBIOS ----------------------------------------------------------------------------
+             vertx.setPeriodic(5000, id -> {
+            JsonObject ping = new JsonObject().put("type", "PING");
+            Buffer payload = Buffer.buffer(ping.encode());
+            Buffer frame = Buffer.buffer()
+                    .appendInt(payload.length())
+                    .appendBuffer(payload);
+
+            for (NetSocket socket : activeSockets.values()) {
+                if (!socket.writeQueueFull()) {
+                    socket.write(frame).onFailure(err ->
+                            System.err.println("🔥 Error enviando ping a "
+                                    + socket.remoteAddress() + ": " + err.getMessage())
+                    );
+                }
+            }
+            System.out.println("📡 PING enviado a " + activeSockets.size() + " peers");
         });
 
         startPromise.complete();
@@ -140,20 +168,7 @@ public class PeerManager extends AbstractVerticle {
             }
         });
 
-        long timerId = vertx.setPeriodic(5000, id -> {
-            if (!activeSockets.contains(socket)) {
-                vertx.cancelTimer(id);
-                return;
-            }
-            JsonObject ping = new JsonObject().put("type", "PING");
-            Buffer payload = Buffer.buffer(ping.encode());
-            Buffer frame = Buffer.buffer().appendInt(payload.length()).appendBuffer(payload);
-            if (!socket.writeQueueFull()) {
-                socket.write(frame).onFailure(err ->
-                        System.err.println("🔥 Error enviando ping: " + err.getMessage())
-                );
-            }
-        });
+
 
         socket.handler(parser);
 
