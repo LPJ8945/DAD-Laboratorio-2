@@ -3,7 +3,6 @@ package es.us.dad.vertx.network;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.Promise;
 import io.vertx.core.buffer.Buffer;
-import io.vertx.core.json.Json;
 import io.vertx.core.json.JsonObject;
 import io.vertx.core.net.*;
 import io.vertx.core.parsetools.RecordParser;
@@ -21,7 +20,8 @@ comprueba claves no valores, así que no funcionaría .
  */
 public class PeerManager extends AbstractVerticle {
     // Lista de sockets activos (nuestros "vecinos")
-    private final ConcurrentHashMap<String, NetSocket> activeSockets = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, PeerConnection> activePeers = new ConcurrentHashMap<>();
+
 
     private int listenPort;
 
@@ -38,7 +38,11 @@ public class PeerManager extends AbstractVerticle {
         });
 
         vertx.eventBus().consumer(BusAddresses.DISCONNECT_PEER_REQUEST, msg -> {
-            activeSockets.get(((String) msg.body())).close();
+            activePeers.get(((String) msg.body())).getSocket().close();
+        });
+
+        vertx.eventBus().consumer(BusAddresses.RECEIVE_PONG, msg -> {
+            activePeers.get(((String) msg.body())).setPingAnswered(true);
         });
 
         vertx.eventBus().consumer(BusAddresses.SEND_MSG, msg -> {
@@ -46,22 +50,28 @@ public class PeerManager extends AbstractVerticle {
         });
 
 //-----------       CAMBIOS ----------------------------------------------------------------------------
-             vertx.setPeriodic(5000, id -> {
+             vertx.setPeriodic(30000, id -> {
             JsonObject ping = new JsonObject().put("type", "PING");
-            Buffer payload = Buffer.buffer(ping.encode());
-            Buffer frame = Buffer.buffer()
-                    .appendInt(payload.length())
-                    .appendBuffer(payload);
+            Buffer frame = frameMsg(ping);
 
-            for (NetSocket socket : activeSockets.values()) {
-                if (!socket.writeQueueFull()) {
-                    socket.write(frame).onFailure(err ->
-                            System.err.println("🔥 Error enviando ping a "
-                                    + socket.remoteAddress() + ": " + err.getMessage())
-                    );
+            for (PeerConnection peer : activePeers.values()) {
+                NetSocket socket = peer.getSocket();
+                if (peer.getPingAnswered()) {
+                    //Si el peer respondió a nuestro anterior PING, enviamos otro
+                    if (!socket.writeQueueFull()) {
+                        socket.write(frame).onFailure(err ->
+                                System.err.println("🔥 Error enviando ping a "
+                                        + socket.remoteAddress() + ": " + err.getMessage())
+                        );
+                    }
+                    peer.setPingAnswered(false);
+                } else {
+                    //Si el peer no respondió a nuestro anterior PING, lo expulsamos
+                    System.err.println("🔥 No se recibió PONG de " + socket.remoteAddress());
+                    socket.close();
                 }
             }
-            System.out.println("📡 PING enviado a " + activeSockets.size() + " peers");
+            System.out.println("📡 PING enviado a " + activePeers.size() + " peers");
         });
 
         startPromise.complete();
@@ -113,11 +123,11 @@ public class PeerManager extends AbstractVerticle {
     // --- GESTIÓN DE SOCKETS Y FRAMING ---
     private void handleSocketConnection(NetSocket socket) {
         // Añadir a lista de activos
-        activeSockets.put(socket.remoteAddress().toString(), socket);
+        activePeers.put(socket.remoteAddress().toString(), new PeerConnection(socket));
 
         // Gestionar desconexión
         socket.closeHandler(v -> {
-            activeSockets.remove(socket.remoteAddress().toString());
+            activePeers.remove(socket.remoteAddress().toString());
             vertx.eventBus().publish(BusAddresses.DISCONNECT_PEER, socket.remoteAddress().toString());
             System.out.println("❌ Conexión cerrada con " + socket.remoteAddress());
             // Reconexión solo si somos el cliente (tenemos semilla configurada)
@@ -184,9 +194,9 @@ public class PeerManager extends AbstractVerticle {
         JsonObject msg = msgReq.getJsonObject("msg");
 
         if (destinationPeer != null) {
-            unicastMessage(msg, activeSockets.get(destinationPeer));
+            unicastMessage(msg, activePeers.get(destinationPeer).getSocket());
         } else if (excludePeer != null) {
-            broadcastMessageExcept(msg, activeSockets.get(excludePeer));
+            broadcastMessageExcept(msg, activePeers.get(excludePeer).getSocket());
         } else {
             broadcastMessage(msg);
         }
@@ -205,7 +215,8 @@ public class PeerManager extends AbstractVerticle {
     private void broadcastMessageExcept(JsonObject msg, NetSocket excludeSocket) {
         Buffer frame = frameMsg(msg);
 
-        for (NetSocket socket : activeSockets.values()) {
+        for (PeerConnection peer : activePeers.values()) {
+            NetSocket socket = peer.getSocket();
             if (socket.equals(excludeSocket)) continue;
 
             if (!socket.writeQueueFull()) {

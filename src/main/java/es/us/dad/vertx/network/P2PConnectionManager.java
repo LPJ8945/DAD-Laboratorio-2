@@ -1,12 +1,9 @@
 package es.us.dad.vertx.network;
 
 import io.vertx.core.AbstractVerticle;
-import io.vertx.core.buffer.Buffer;
 import io.vertx.core.json.JsonObject;
-import io.vertx.core.net.*;
-import io.vertx.core.parsetools.RecordParser;
+
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 
 import io.vertx.core.Promise;
 
@@ -117,6 +114,20 @@ public class P2PConnectionManager extends AbstractVerticle {
                 return;
             }
 
+            //Se recibe un PING, responder con PONG
+            if ("PING".equals(type)) {
+                System.out.println("🤝 PING recibido de " + sourcePeer + ", respondiendo PONG");
+                sendPong(sourcePeer);
+                return;
+            }
+
+            //Se recibe un PONG, informar a PeerManager
+            if ("PONG".equals(type)) {
+                System.out.println("🤝 PONG recibido de " + sourcePeer);
+                getVertx().eventBus().publish(BusAddresses.RECEIVE_PONG, sourcePeer);
+                return;
+            }
+
             // 2. GOSSIP CHECK: Evitar bucles
             if (msgId != null) {
                 if (seenMessagesCache.contains(msgId)) {
@@ -158,6 +169,15 @@ public class P2PConnectionManager extends AbstractVerticle {
         JsonObject msgReq = new JsonObject()
                 .put("destination", peer)
                 .put("msg", handshake);
+        getVertx().eventBus().publish(BusAddresses.SEND_MSG, msgReq);
+    }
+
+    private void sendPong(String peer) {
+        JsonObject pong = new JsonObject().put("type", "PONG");
+
+        JsonObject msgReq = new JsonObject()
+                .put("destination", peer)
+                .put("msg", pong);
         getVertx().eventBus().publish(BusAddresses.SEND_MSG, msgReq);
     }
 }

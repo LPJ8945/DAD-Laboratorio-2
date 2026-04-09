@@ -36,6 +36,9 @@ public class BusAddresses {
     // Notificación de desconexión con un peer
     public static final String DISCONNECT_PEER= "peer.event.disconnect";
 
+    // Notificación de PONG recibido desde un peer
+    public static final String RECEIVE_PONG = "peer.event.pong";
+
     // Recibido un mensaje desde un par de la red
     public static final String RECEIVE_MSG = "peer.incoming.msg";
 
