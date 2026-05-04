@@ -6,6 +6,7 @@ import es.us.dad.vertx.entities.Body;
 import es.us.dad.vertx.entities.Transaction;
 import es.us.dad.vertx.network.BusAddresses;
 
+import es.us.dad.vertx.validator.TransactionValidator;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.json.JsonObject;
 
@@ -26,10 +27,12 @@ public class MinerVerticle extends AbstractVerticle {
     // Cerrojo para evitar que se inicie más de un proceso de minado a la vez
     private boolean isMining = false;
 
+    private TransactionValidator transactionValidator;
     @Override
     public void start() {
         // Inicializamos la blockchain (esto crea el bloque Génesis internamente)
         this.blockchain = new BlockChain();
+        this.transactionValidator = new TransactionValidator();
 
         // ---------------------------------------------------------
         // 1. Escuchar bloques que vienen de INTERNET (P2P)
@@ -63,11 +66,17 @@ public class MinerVerticle extends AbstractVerticle {
         Transaction tx = new Transaction(txJson);
 
         // 🛡️ BARRERA CRIPTOGRÁFICA
-        if (!tx.verifySignature() || !tx.getTransactionId().equals(tx.calculateHash())) {
-            System.err.println("🚨 HACKER DETECTADO: Firma inválida en la TX " + tx.getTransactionId());
-            return; // Descartamos la transacción inmediatamente
+        String authError = transactionValidator.validateAuthenticity(tx);
+        if (authError != null) {
+            System.err.println("🚨 HACKER DETECTADO: " + authError + " | TX: " + tx.getTransactionId());
+            return;
         }
+        // Por si se modifica el bloque y no se firma correctamente
 
+        if (!tx.calculateHash().equals(tx.getTransactionId())) {
+            System.out.println("🚨 Transacción manipulada: el contenido no coincide con el hash");
+            return;
+        }
         // Evitar duplicados simples
         if (transactionPool.stream().anyMatch(t -> t.getTransactionId().equals(tx.getTransactionId()))) {
             return;
