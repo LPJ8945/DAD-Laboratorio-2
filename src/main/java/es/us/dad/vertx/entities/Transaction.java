@@ -159,6 +159,10 @@ public class Transaction {
     public String getSignature() { return signature; }
     public void setSignature(String signature) { this.signature = signature; }
 
+    //Apartado 6 -> Añadir getters y setters de change
+    public long getChange() { return change; }
+    public void setChange(long change) { this.change = change; }
+
     //Apartado 4 -> Añadir getters y setters de fee
     public long getFee() { return fee; }
     public void setFee(long fee) { this.fee = fee; }
@@ -166,5 +170,10 @@ public class Transaction {
     @Override
     public String toString() {
         return String.format("[%s] %s -> %s : %d BTC", transactionId, sender, receiver, amount);
+    }
+
+    // Apartado 7: Encapsular la serialización
+    public io.vertx.core.json.JsonObject toNetworkJson() {
+        return io.vertx.core.json.JsonObject.mapFrom(this);
     }
 }
