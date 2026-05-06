@@ -95,25 +95,73 @@ public class P2PConnectionManager extends AbstractVerticle {
 
         startPromise.complete();
     }
-
+    //___________________________________________________________________________________________________________________________________
+    //____________________________________________________________________________________________________________________________________
     // --- PROCESADO DE MENSAJES (GOSSIP LOGIC) ---
     private void handleMessagePayload(JsonObject msg, String sourcePeer) {
         try {
             String type = msg.getString("type");
             String msgId = msg.getString("hash");
 
-            // 1. HANDSHAKE (Caso especial, no se difunde)
+            // 1. HANDSHAKE Y DESCUBRIMIENTO DE RED      _________________________
             if ("HANDSHAKE".equals(type)) {
                 int remotePort = msg.getJsonObject("data").getInteger("listenPort");
                 int version = msg.getJsonObject("data").getInteger("version");
-                System.out.println("🤝 Handshake recibido de " + sourcePeer);
+
+                System.out.println("  Handshake recibido de " + sourcePeer);
+
                 if (version != PROTO_VERSION) {
-                    System.out.println("🤝 versión " + version + " incompatible, rechazando conexión");
+                    System.out.println("  versión " + version + " incompatible, rechazando conexión");
                     getVertx().eventBus().publish(BusAddresses.DISCONNECT_PEER_REQUEST, sourcePeer);
+                    return;
+                }
+
+                // SOLUCIÓN TODO 7: Solicitar lista de pares al nodo recién conectado_________________________________________________
+                JsonObject getPeersMsg = new JsonObject().put("type", "GET_PEERS");
+                JsonObject msgReq = new JsonObject()
+                        .put("destination", sourcePeer)
+                        .put("msg", getPeersMsg);
+                getVertx().eventBus().publish(BusAddresses.SEND_MSG, msgReq);
+                return;
+            }
+
+            //  Responder a la solicitud de pares_________________________________________________  TOODO 7 -----------
+
+            if ("GET_PEERS".equals(type)) {
+                System.out.println("  Petición de vecinos recibida de " + sourcePeer);
+
+                getVertx().eventBus().request("network.peer.list", "")
+                        .onSuccess(reply -> {
+                            JsonObject peerListMsg = new JsonObject()
+                                    .put("type", "PEER_LIST")
+                                    .put("data", reply.body()); // 'reply' ya es el Message, extraemos el body directamente
+
+                            JsonObject msgReq = new JsonObject()
+                                    .put("destination", sourcePeer)
+                                    .put("msg", peerListMsg);
+
+                            getVertx().eventBus().publish(BusAddresses.SEND_MSG, msgReq);
+                        })
+                        .onFailure(err -> {
+                            System.err.println("  Error obteniendo pers: " + err.getMessage());
+                        });
+                return;
+            }
+
+            //  TODO 8 Procesar lista de pares recibida e iniciar conexiones --------------------------------
+            if ("PEER_LIST".equals(type)) {
+                System.out.println("  Lista de vecinos recibida de " + sourcePeer);
+                io.vertx.core.json.JsonArray peers = msg.getJsonArray("data");
+                for (int i = 0; i < peers.size(); i++) {
+                    String newPeer = peers.getString(i);
+                    // Publicamos petición de conexión. PeerManager debe gestionar duplicados
+                    getVertx().eventBus().publish(BusAddresses.CONNECT_PEER_REQUEST, newPeer);
                 }
                 return;
             }
 
+
+//___________________________________________________    FIN DE CAMBIOS 7 Y 8  ----------------------- -------
             //Se recibe un PING, responder con PONG
             if ("PING".equals(type)) {
                 System.out.println("🤝 PING recibido de " + sourcePeer + ", respondiendo PONG");

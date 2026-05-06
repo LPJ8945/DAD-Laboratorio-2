@@ -48,8 +48,15 @@ public class PeerManager extends AbstractVerticle {
         vertx.eventBus().consumer(BusAddresses.SEND_MSG, msg -> {
             sendMessage((JsonObject) msg.body());
         });
+        // _________________________________________________________________________  CAMBIO TODO 7 & 8
+        // consumer en para proveer la lista de nodos activos bajo demanda.
+        vertx.eventBus().consumer("network.peer.list", msg -> {
+            io.vertx.core.json.JsonArray peerArray = new io.vertx.core.json.JsonArray();
+            activePeers.keySet().forEach(peerArray::add);
+            msg.reply(peerArray);
+        });
 
-//-----------       CAMBIOS ----------------------------------------------------------------------------
+//-----------       CAMBIOS ---------------------------------------------------------------------------- TODO   7  && 8
              vertx.setPeriodic(30000, id -> {
             JsonObject ping = new JsonObject().put("type", "PING");
             Buffer frame = frameMsg(ping);
