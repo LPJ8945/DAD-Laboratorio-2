@@ -24,6 +24,9 @@ public class BusAddresses {
 
     // -- Peer Manager --
 
+    // Publicar aquí para obtener la lista de pares
+    public static final String PEER_LIST_REQUEST = "network.peer.list";
+
     // Publicar aquí para que PeerManager establezca una conexión
     public static final String CONNECT_PEER_REQUEST = "network.peer.action.connect";
 

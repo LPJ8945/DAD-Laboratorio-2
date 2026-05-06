@@ -116,7 +116,7 @@ public class P2PConnectionManager extends AbstractVerticle {
                     return;
                 }
 
-                // SOLUCIÓN TODO 7: Solicitar lista de pares al nodo recién conectado_________________________________________________
+                // SOLUCIÓN TODO 7: Solicitar lista de pares al nodo recién conectado
                 JsonObject getPeersMsg = new JsonObject().put("type", "GET_PEERS");
                 JsonObject msgReq = new JsonObject()
                         .put("destination", sourcePeer)
@@ -125,12 +125,12 @@ public class P2PConnectionManager extends AbstractVerticle {
                 return;
             }
 
-            //  Responder a la solicitud de pares_________________________________________________  TOODO 7 -----------
+            //  Responder a la solicitud de pares TODO 7
 
             if ("GET_PEERS".equals(type)) {
                 System.out.println("  Petición de vecinos recibida de " + sourcePeer);
 
-                getVertx().eventBus().request("network.peer.list", "")
+                getVertx().eventBus().request(BusAddresses.PEER_LIST_REQUEST, "")
                         .onSuccess(reply -> {
                             JsonObject peerListMsg = new JsonObject()
                                     .put("type", "PEER_LIST")
@@ -148,7 +148,7 @@ public class P2PConnectionManager extends AbstractVerticle {
                 return;
             }
 
-            //  TODO 8 Procesar lista de pares recibida e iniciar conexiones --------------------------------
+            //  TODO 8 Procesar lista de pares recibida e iniciar conexiones
             if ("PEER_LIST".equals(type)) {
                 System.out.println("  Lista de vecinos recibida de " + sourcePeer);
                 io.vertx.core.json.JsonArray peers = msg.getJsonArray("data");

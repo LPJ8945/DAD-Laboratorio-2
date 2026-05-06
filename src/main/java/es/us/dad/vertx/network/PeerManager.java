@@ -50,7 +50,7 @@ public class PeerManager extends AbstractVerticle {
         });
         // _________________________________________________________________________  CAMBIO TODO 7 & 8
         // consumer en para proveer la lista de nodos activos bajo demanda.
-        vertx.eventBus().consumer("network.peer.list", msg -> {
+        vertx.eventBus().consumer(BusAddresses.PEER_LIST_REQUEST, msg -> {
             io.vertx.core.json.JsonArray peerArray = new io.vertx.core.json.JsonArray();
             activePeers.keySet().forEach(peerArray::add);
             msg.reply(peerArray);
