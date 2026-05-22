@@ -1,3 +1,5 @@
+**Somos Pablo Camino Pavón y Álvaro Hurtado Caballero y hemos realizado el Modulo 4 y 5.** 
+
 # 🪙 Bituscoin - Repositorio Global (DAD - Laboratorio 2)
 
 ¡Bienvenidos al repositorio central de **Bituscoin** para el Laboratorio 2 de DAD! 🚀
