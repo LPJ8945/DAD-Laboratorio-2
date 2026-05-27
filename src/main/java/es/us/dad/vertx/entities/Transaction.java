@@ -59,7 +59,7 @@ public class Transaction {
         // y seria error de seguridad
 
         //CUANDO SE IMPLEMENTE EL KEYMANAGER  DEL MODULO 8 DESCOMENTAR ESTO
-        this.signature = Wallet.sign(this.transactionId);
+        this.signature =Wallet.sign(this.transactionId);
     }
 
     //Apartado 2 -> Parámetros crudos para la red
