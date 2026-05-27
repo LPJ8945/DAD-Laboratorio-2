@@ -1,6 +1,7 @@
 package es.us.dad.vertx.entities;
 
 import es.us.dad.vertx.utils.SecurityUtils;
+import es.us.dad.vertx.wallet.Wallet;
 //import io.vertx.core.json.JsonObject;
 
 //APARTADO 2: Desacomplar de JSON -> Borrar todo de JSON (Lo comento por si acaso)
@@ -58,7 +59,7 @@ public class Transaction {
         // y seria error de seguridad
 
         //CUANDO SE IMPLEMENTE EL KEYMANAGER  DEL MODULO 8 DESCOMENTAR ESTO
-        ///////////////////////////////////////////////////this.signature = keyManager.sign(this.transactionId);
+        this.signature = Wallet.sign(this.transactionId);
     }
 
     //Apartado 2 -> Parámetros crudos para la red
