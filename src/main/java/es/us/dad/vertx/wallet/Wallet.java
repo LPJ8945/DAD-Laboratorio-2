@@ -6,6 +6,7 @@ import es.us.dad.vertx.utils.KeyManager;
 import es.us.dad.vertx.utils.SecurityUtils;
 
 import java.security.*;
+import java.util.Arrays;
 import java.util.Base64;
 import java.io.FileOutputStream;
 import java.nio.file.Files;
@@ -128,9 +129,9 @@ public class Wallet {
 
         byte[] signature =
                 sign(
-                        newTx
+                        Arrays.toString(newTx
                                 .getTransactionId()
-                                .getBytes()
+                                .getBytes())
                 );
 
         newTx.setSignature(
@@ -552,4 +553,5 @@ public class Wallet {
         return sb.reverse()
                 .toString();
     }
+
 }

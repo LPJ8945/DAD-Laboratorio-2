@@ -30,4 +30,5 @@ public class KeyManager {
     public void regenerateKeys() {
         this.keyPair = SecurityUtils.generateECKeyPair();
     }
+
 }
