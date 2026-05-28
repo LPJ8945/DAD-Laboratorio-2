@@ -129,9 +129,9 @@ public class Wallet {
 
         byte[] signature =
                 sign(
-                        newTx
+                        Arrays.toString(newTx
                                 .getTransactionId()
-
+                                .getBytes())
                 );
 
         newTx.setSignature(
