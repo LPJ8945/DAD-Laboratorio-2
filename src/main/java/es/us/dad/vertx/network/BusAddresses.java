@@ -9,6 +9,10 @@ public class BusAddresses {
     // La Wallet publica aquí cuando crea una transacción
     public static final String NEW_TRANSACTION = "internal.new.transaction";
 
+    // --- NUEVA DIRECCIÓN INTERNA PURA ---
+    // El P2PConnectionManager volcará aquí todo lo que reciba (después del Gossip y Handshake)
+    public static final String RAW_INCOMING = "p2p.internal.raw";
+
     // --- COMUNICACIÓN ENTRANTE (Lo que viene de internet) ---
 
     // P2PConnectionManager publica aquí cuando recibe un BLOQUE de otro nodo
