@@ -13,6 +13,8 @@ public class P2PConnectionManager extends AbstractVerticle {
     private int listenPort;
     // Lista de sockets activos (nuestros "vecinos")
     private final List<NetSocket> activeSockets = new ArrayList<>();
+    // Check 4: Límite máximo de mensaje: 5 MB (5 * 1024 * 1024 bytes)
+    private static final int MAX_PAYLOAD_SIZE = 5242880;
 
     // --- GOSSIP SEEN CACHE ---
     // Usamos un Set respaldado por un Mapa LRU (Least Recently Used)
@@ -34,11 +36,17 @@ public class P2PConnectionManager extends AbstractVerticle {
         String seed = config().getString("p2p.seed.ip", ""); // Ej: "localhost:6000"
 
         // 2. Levantar Servidor (Escucha conexiones entrantes)
-        startServer();
+        // CHECK 1: nuevo méthod pasándole el puerto
+        initServer(this.listenPort);
 
         // 3. Conectar a Semilla (Si existe en config)
         if (!seed.isEmpty()) {
-            connectToPeer(seed);
+            // Check 2: Dividimos el string antes de llamar al méthod
+            String[] parts = seed.split(":");
+            String host = parts[0];
+            int port = Integer.parseInt(parts[1]);
+
+            connectToPeer(host, port);
         }
 
         // 4. CONSUMIDORES DEL EVENTBUS (Comunicación Interna -> Externa)
@@ -58,7 +66,8 @@ public class P2PConnectionManager extends AbstractVerticle {
                     .put("type", "BLOCK")
                     // Asumimos que el bloque tiene un hash calculado
                     .put("hash", blockJson.getString("hash"))
-                    .put("data", blockJson);
+                    // Check 3: estandarizando JSON. Cambiamos "data" por "payload"
+                    .put("payload", blockJson);
 
             System.out.println("📢 Minero local encontró bloque " + p2pMsg.getString("hash").substring(0, 6) + "... Difundiendo.");
 
@@ -72,8 +81,31 @@ public class P2PConnectionManager extends AbstractVerticle {
         startPromise.complete();
     }
 
+    // Check 8: Implementación del método stop
+    @Override
+    public void stop(Promise<Void> stopPromise) {
+        System.out.println("🛑 Iniciando apagado seguro del servidor P2P...");
+
+        // Iteramos sobre todos los sockets que tenemos guardados y los cerramos
+        for (NetSocket socket : activeSockets) {
+            try {
+                System.out.println("Cerrando conexión con: " + socket.remoteAddress());
+                socket.close();
+            } catch (Exception e) {
+                System.err.println("⚠️ Error al cerrar socket durante el apagado: " + e.getMessage());
+            }
+        }
+
+        // Vaciamos la lista por limpieza
+        activeSockets.clear();
+
+        System.out.println("✅ Todos los sockets cerrados. Nodo desconectado.");
+        stopPromise.complete(); // Le avisamos a Vert.x de que ya hemos terminado de recoger todo
+    }
+
     // --- LÓGICA DE SERVIDOR ---
-    private void startServer() {
+    // CHECK 1: renombramos y ahora acepta el puerto como parámetro
+    private void initServer(int port) {
         NetServerOptions options = new NetServerOptions()
                 .setTcpKeepAlive(true);
         NetServer server = vertx.createNetServer(options);
@@ -83,7 +115,7 @@ public class P2PConnectionManager extends AbstractVerticle {
             handleSocketConnection(socket);
         });
 
-        server.listen(listenPort).onComplete(res -> {
+        server.listen(port).onComplete(res -> {
             if (res.succeeded()) {
                 System.out.println("✅ Servidor P2P escuchando en puerto " + listenPort);
             } else {
@@ -93,31 +125,28 @@ public class P2PConnectionManager extends AbstractVerticle {
     }
 
     // --- LÓGICA DE CLIENTE (BOOTSTRAPPING) ---
-    private void connectToPeer(String address) {
-        String[] parts = address.split(":");
-        String host = parts[0];
-        int port = Integer.parseInt(parts[1]);
-
-        NetClientOptions options = new NetClientOptions().setTcpKeepAlive(true);
+    // CHECK 2: recibe host y port por separado
+    private void connectToPeer(String host, int port) {
+        NetClientOptions options = new NetClientOptions()
+                .setTcpKeepAlive(true)
+                .setConnectTimeout(5000); // Check 7: añadimos timeout al NetClient. 5 segundos es suficiente?
         NetClient client = vertx.createNetClient(options);
 
-
-        System.out.println("🔌 Intentando conectar a semilla: " + address);
+        System.out.println("🔌 Intentando conectar a peer: " + host + ":" + port);
 
         client.connect(port, host).onComplete(res -> {
             if (res.succeeded()) {
-                System.out.println("✅ Conectado exitosamente a " + address);
+                System.out.println("✅ Conectado exitosamente a " + host + ":" + port);
                 NetSocket socket = res.result();
                 handleSocketConnection(socket);
 
                 // Enviar Handshake inicial al conectar
                 sendHandshake(socket);
             } else {
-                System.err.println("❌ No se pudo conectar a " + address);
+                System.err.println("❌ No se pudo conectar a " + host + ":" + port);
             }
         });
     }
-
     // --- GESTIÓN DE SOCKETS Y FRAMING ---
     private void handleSocketConnection(NetSocket socket) {
         // Añadir a lista de activos
@@ -127,11 +156,17 @@ public class P2PConnectionManager extends AbstractVerticle {
         socket.closeHandler(v -> {
             activeSockets.remove(socket);
             System.out.println("❌ Conexión cerrada con " + socket.remoteAddress());
+
             // Reconexión solo si somos el cliente (tenemos semilla configurada)
             String seed = config().getString("p2p.seed.ip", "");
             if (!seed.isEmpty()) {
+                // Check 2: Separamos host y port para la reconexión dinámica
+                String[] parts = seed.split(":");
+                String host = parts[0];
+                int port = Integer.parseInt(parts[1]);
+
                 System.out.println("🔄 Reconectando en 3 segundos...");
-                vertx.setTimer(3000, id -> connectToPeer(seed));
+                vertx.setTimer(3000, id -> connectToPeer(host, port));
             }
         });
 
@@ -154,12 +189,17 @@ public class P2PConnectionManager extends AbstractVerticle {
                 // FASE A: LEER LONGITUD
                 try {
                     int length = buffer.getInt(0);
+                    // Check 4: Validamos que el tamaño sea lógico y seguro
+                    if (length <= 0 || length > MAX_PAYLOAD_SIZE) {
+                        throw new RuntimeException("Tamaño de mensaje inválido o excesivo: " + length + " bytes. Posible ataque OOM.");
+                    }
+
                     // Cambiamos el modo del parser para leer 'length' bytes
                     parser.fixedSizeMode(length);
                     readingHeader[0] = false;
                 } catch (Exception e) {
                     System.err.println("⚠️ Error leyendo cabecera: " + e.getMessage());
-                    socket.close();
+                    socket.close(); // Cerramos la conexión para protegernos
                 }
             } else {
                 // FASE B: LEER CUERPO (PAYLOAD)
@@ -177,13 +217,9 @@ public class P2PConnectionManager extends AbstractVerticle {
                 return;
             }
             JsonObject ping = new JsonObject().put("type", "PING");
-            Buffer payload = Buffer.buffer(ping.encode());
-            Buffer frame = Buffer.buffer().appendInt(payload.length()).appendBuffer(payload);
-            if (!socket.writeQueueFull()) {
-                socket.write(frame).onFailure(err ->
-                        System.err.println("🔥 Error enviando ping: " + err.getMessage())
-                );
-            }
+
+            // CAMBIO AQUÍ: Usamos sendBytes
+            sendBytes(socket, ping);
         });
 
         socket.handler(parser);
@@ -198,7 +234,8 @@ public class P2PConnectionManager extends AbstractVerticle {
 
             // 1. HANDSHAKE (Caso especial, no se difunde)
             if ("HANDSHAKE".equals(type)) {
-                int remotePort = msg.getJsonObject("data").getInteger("listenPort");
+                // Check 3: "data" -> "payload"
+                int remotePort = msg.getJsonObject("payload").getInteger("listenPort");
                 System.out.println("🤝 Handshake recibido de " + originSocket.remoteAddress().host() + ":" + remotePort);
                 return;
             }
@@ -215,19 +252,21 @@ public class P2PConnectionManager extends AbstractVerticle {
             System.out.println("📩 P2P Recibido: " + type);
 
             // 3. ENRUTAR AL INTERIOR (EventBus)
-            if ("BLOCK".equals(type)) {
-                vertx.eventBus().publish(BusAddresses.INCOMING_BLOCK, msg.getJsonObject("data"));
-            } else if ("TRANSACTION".equals(type)) {
-                vertx.eventBus().publish(BusAddresses.INCOMING_TRANSACTION, msg.getJsonObject("data"));
-            }
+            // Check 9: Ya no miramos si es bloque o transacción
+            // Soltamos el JSON entero en la dirección raw y que otro módulo se encargue.
+            vertx.eventBus().publish(BusAddresses.RAW_INCOMING, msg);
 
             // 4. REENVIAR A VECINOS (Flood)
             // Reenviamos a todos menos al que me lo envió (mejora de eficiencia)
             broadcastMessageExcept(msg, originSocket);
 
         } catch (Exception e) {
-            System.err.println("⚠️ Payload corrupto: " + e.getMessage());
-        }
+            // Check 5: Try-catch estricto que castiga cerrando el socket
+            System.err.println("🛑 JSON malformado o payload corrupto recibido: " + e.getMessage());
+            System.err.println("Expulsando inmediatamente al nodo: " + originSocket.remoteAddress());
+
+            // Cerramos la conexión para protegernos
+            originSocket.close();        }
     }
 
     // --- DIFUSIÓN (WRITE WITH FRAMING) ---
@@ -249,35 +288,41 @@ public class P2PConnectionManager extends AbstractVerticle {
             seenMessagesCache.add(msgId);
         }
 
-        // PREPARAR BUFFER BINARIO
-        Buffer payload = Buffer.buffer(msg.encode());
-        Buffer frame = Buffer.buffer();
-        frame.appendInt(payload.length()); // Cabecera
-        frame.appendBuffer(payload);       // Cuerpo
-
+        // Iteramos y usamos nuestro nuevo método centralizado
         for (NetSocket socket : activeSockets) {
             if (socket.equals(excludeSocket)) continue;
 
-            if (!socket.writeQueueFull()) {
-                socket.write(frame).onFailure(err -> {
-                    System.err.println("🔥 Write falló para " + socket.remoteAddress() + ": " + err.getMessage());
-                    err.printStackTrace();
-                });
-            }
+            // Check 6: Usamos sendBytes en lugar de repetir la lógica del Buffer
+            sendBytes(socket, msg);
         }
     }
-
     // --- UTILS ---
     private void sendHandshake(NetSocket socket) {
         JsonObject handshake = new JsonObject()
                 .put("type", "HANDSHAKE")
-                .put("data", new JsonObject()
+                .put("payload", new JsonObject()
                         .put("listenPort", this.listenPort)
                         .put("version", 1));
 
-        // Escribimos directamente usando framing manual (podríamos reutilizar método auxiliar)
-        Buffer payload = Buffer.buffer(handshake.encode());
+        // Check 6: Código mucho más limpio
+        sendBytes(socket, handshake);
+    }
+    /**
+     * Check 6: Centraliza la creación del Framing (Longitud + Payload) y el envío seguro.
+     * Con este nuevo método refactorizamos 3 métodos: broadcastMessageExcept, sendHandshake y handleSocketConnection
+     */
+    private void sendBytes(NetSocket socket, JsonObject data) {
+        // Prevenimos saturación de red
+        if (socket.writeQueueFull()) {
+            System.err.println("⚠️ Buffer lleno para " + socket.remoteAddress() + ", descartando mensaje.");
+            return;
+        }
+
+        Buffer payload = Buffer.buffer(data.encode());
         Buffer frame = Buffer.buffer().appendInt(payload.length()).appendBuffer(payload);
-        socket.write(frame);
+
+        socket.write(frame).onFailure(err -> {
+            System.err.println("🔥 Error enviando bytes a " + socket.remoteAddress() + ": " + err.getMessage());
+        });
     }
 }
