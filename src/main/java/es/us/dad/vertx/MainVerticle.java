@@ -2,6 +2,7 @@ package es.us.dad.vertx;
 
 import es.us.dad.vertx.miner.MinerVerticle;
 import es.us.dad.vertx.network.P2PConnectionManager;
+import es.us.dad.vertx.network.PeerManager;
 import es.us.dad.vertx.wallet.WalletVerticle;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.CompositeFuture;
@@ -15,11 +16,12 @@ public class MainVerticle extends AbstractVerticle {
     public void start(Promise<Void> startPromise) {
         DeploymentOptions options = new DeploymentOptions().setConfig(config());
 
+        Future<String> peerManagerDeploy = vertx.deployVerticle(new PeerManager(), options);
         Future<String> p2pDeploy = vertx.deployVerticle(new P2PConnectionManager(), options);
         Future<String> minerDeploy = vertx.deployVerticle(new MinerVerticle(), options);
         Future<String> walletDeploy = vertx.deployVerticle(new WalletVerticle(), options);
 
-        Future.all(p2pDeploy, minerDeploy, walletDeploy).onComplete(res -> {
+        Future.all(peerManagerDeploy, p2pDeploy, minerDeploy, walletDeploy).onComplete(res -> {
             if (res.succeeded()) {
                 System.out.println("\n🚀 =======================================");
                 System.out.println("   NODO BITUSCOIN INICIADO CORRECTAMENTE");
