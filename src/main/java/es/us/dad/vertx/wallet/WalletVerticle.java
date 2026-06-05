@@ -1,6 +1,7 @@
 package es.us.dad.vertx.wallet;
 
 import es.us.dad.vertx.entities.Transaction;
+import es.us.dad.vertx.entities.TransactionBuilder;
 import es.us.dad.vertx.network.BusAddresses;
 import io.vertx.core.AbstractVerticle;
 import io.vertx.core.json.JsonObject;
@@ -26,22 +27,34 @@ public class WalletVerticle extends AbstractVerticle {
     }
 
     private void generateAndBroadcastTransaction() {
-        // 1. SOLUCIÓN AL TODO: Crear TX firmada desde la Wallet
-        Transaction tx = myWallet.sendFunds("Bob", 10);
-        System.out.println("💸 " + this.identity + " generando TX firmada: " + tx.getTransactionId().substring(0,8) + "...");
+        try {
+            // Apartado 9: Sustituir la lógica del generador simulado por invocaciones ordenadas al Builder[cite: 1].
+            Transaction tx = new TransactionBuilder()
+                    .from(this.identity)
+                    .to("Bob")
+                    .amount(10)
+                    .fee(1)
+                    .payWith(20) // Simulamos el input para el cálculo del Change
+                    // .signWith(...) -> Pendiente de descomentar cuando el Módulo 8 comparta su KeyManager
+                    .build();
 
-        // 2. Convertir a JSON
-        JsonObject transactionData = tx.toJson();
+            System.out.println("💸 " + this.identity + " generando TX: " + tx.getTransactionId().substring(0,8) + "...");
 
-        // 3. Enviar localmente al minero (EventBus interno)
-        vertx.eventBus().publish(BusAddresses.NEW_TRANSACTION, transactionData);
+            // Invocamos la serialización estandarizada que creaste en Transaction
+            JsonObject transactionData = tx.toNetworkJson();
 
-        // 4. Preparar el envoltorio Gossip para el P2PManager y enviarlo a la red
-        JsonObject p2pMessage = new JsonObject()
-                .put("type", "TRANSACTION")
-                .put("hash", tx.getTransactionId())
-                .put("data", transactionData);
+            // Apartado 8: Sustituir el UUID aleatorio por el hash criptográfico real (transactionId)[cite: 1].
+            JsonObject p2pMessage = new JsonObject()
+                    .put("type", "TRANSACTION")
+                    .put("hash", tx.getTransactionId())
+                    .put("data", transactionData);
+            // Apartado 10: Pactar el canal de comunicación final emitiendo a una sola dirección de EventBus[cite: 1].
+            // Delegamos en el Módulo 6 (Mempool) para que la acepte o la rechace[cite: 1].
+            vertx.eventBus().publish(BusAddresses.NEW_TRANSACTION, p2pMessage);
 
-        vertx.eventBus().publish(BusAddresses.BROADCAST_REQUEST, p2pMessage);
+        } catch (IllegalArgumentException e) {
+            // Atrapamos las excepciones de validación preventiva del Builder
+            System.err.println("❌ Error construyendo la transacción: " + e.getMessage());
+        }
     }
 }
