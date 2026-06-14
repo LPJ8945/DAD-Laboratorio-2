@@ -1,177 +1,246 @@
 package es.us.dad.vertx.entities;
 
+import io.vertx.core.Future;
+import io.vertx.core.Promise;
+import io.vertx.core.Vertx;
+import io.vertx.core.buffer.Buffer;
+import io.vertx.core.json.JsonObject;
+
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 public class BlockChain {
 
-    // CAMBIO 1: La cadena almacena BLOQUES completos (Header + Body), no solo cabeceras.
     private List<Block> chain;
 
-    // Dificultad actual de la red (puede ser dinámica)
+     // TODO 6: Sustituir las búsquedas secuenciales por índices. Mantener un HashMap en memoria para búsquedas O(1)
+
+    private Map<String, Block> blockByHash;
+
+    public static final int VERSION = 1;
     private int currentDifficulty = 4;
 
-    // Versión actual del software Bituscoin
-    public static final int VERSION = 1;
+    // TODO 2: Integrar el FileSystem de Vert.x para guardar el estado.
 
+    private Vertx vertx;
+    private String storagePath;
+
+    // Constructor privado.
+
+    private BlockChain(Vertx vertx, String storagePath) {
+        this.chain = new ArrayList<>();
+        this.blockByHash = new HashMap<>(); // Inicialización del TODO 6
+        this.vertx = vertx;
+        this.storagePath = storagePath;
+    }
+
+     // TODO 4: loadChainFromDisk que se ejecuta en el constructor para reconstruir la List<Block> si el nodo se reinició.
 
     public BlockChain() {
         this.chain = new ArrayList<>();
-        // Creamos el Génesis
-        chain.add(createGenesisBlock());
-    }
+        this.blockByHash = new HashMap<>();
 
-    // 1. OBTENER ÚLTIMO BLOQUE
-    public Block getLatestBlock() {
-        if (chain.isEmpty()) return null;
-        return chain.get(chain.size() - 1);
-    }
+        if (Vertx.currentContext() != null) {
+            this.vertx = Vertx.currentContext().owner();
+        } else {
+            this.vertx = Vertx.vertx();
+        }
+        this.storagePath = "data/blockchain.json";
 
-    // 2. AÑADIR NUEVO BLOQUE
-    public void addBlock(Block newBlock) {
-        Block previousBlock = getLatestBlock();
-
-        // CASO ESPECIAL: Si es el primer bloque tras el Génesis
-        if (previousBlock != null) {
-
-            // 1. VALIDAR ENLACE (Continuidad)
-            // El bloque nuevo YA debe traer puesto el hash del anterior.
-            if (newBlock.getHeader().getIndex() > 0 && !newBlock.getHeader().getPreviousHash().equals(previousBlock.getHash())) {
-                throw new RuntimeException("❌ Rechazado: El bloque no apunta al último bloque de la cadena");
+        // Ejecutamos la lectura del disco dentro del constructor
+        this.vertx.fileSystem().exists(storagePath).onComplete(existsRes -> {
+            if (existsRes.succeeded() && existsRes.result()) {
+                this.vertx.fileSystem().readFile(storagePath).onComplete(readRes -> {
+                    if (readRes.succeeded()) {
+                        loadChainFromDisk(readRes.result());
+                    }
+                });
+            } else {
+                System.out.println("⚠️ Archivo no encontrado. Generando Bloque Génesis...");
+                createGenesisBlock();
+                persistBlockAsync(getLatestBlock());
             }
-
-            // 2. VALIDAR ÍNDICE (Orden)
-            if (newBlock.getHeader().getIndex() != previousBlock.getHeader().getIndex() + 1) {
-                throw new RuntimeException("❌ Rechazado: El índice del bloque es incorrecto");
-            }
-        }
-
-        // 3. VALIDAR INTEGRIDAD (¿El hash coincide con el contenido?)
-        // Calculamos el hash de lo que nos llega y comparamos con lo que dice tener.
-        String calculatedHash = newBlock.calculateHash();
-        if (!calculatedHash.equals(newBlock.getHash())) {
-            throw new RuntimeException("❌ Rechazado: El hash del bloque no es consistente (datos modificados)");
-        }
-
-        // 4. VALIDAR DIFICULTAD (Proof of Work)
-        // Generamos el string de ceros (ej: "0000")
-        String target = new String(new char[this.currentDifficulty]).replace('\0', '0');
-
-        // a) ¿El bloque dice tener la dificultad correcta?
-        if (newBlock.getHeader().getDifficulty() < this.currentDifficulty) {
-            throw new RuntimeException("❌ Rechazado: Dificultad inferior a la requerida");
-        }
-
-        // b) ¿El hash realmente empieza por esos ceros?
-        if (!newBlock.getHash().startsWith(target)) {
-            throw new RuntimeException("❌ Rechazado: El hash no cumple la prueba de trabajo (No minado)");
-        }
-
-        // SI TODO ESTÁ BIEN, LO AÑADIMOS
-        System.out.println("✅ Bloque #" + newBlock.getHeader().getIndex() + " añadido a la cadena.");
-        this.chain.add(newBlock);
+        });
     }
+
 
     public Block createNextBlock(Body body) {
         Block previousBlock = getLatestBlock();
-
-        // 1. Preparamos la cabecera con los datos que YA sabemos
         Header nextHeader = new Header();
+
+        // Pequeño escudo protector: Si el minero es rapidísimo e intenta crear un bloque
+        // milisegundos antes de que el disco duro termine de cargar la cadena.
+        if (previousBlock == null) {
+            throw new RuntimeException("⏳ La blockchain aún se está cargando del disco. Inténtalo de nuevo.");
+        }
+
         nextHeader.setIndex(previousBlock.getHeader().getIndex() + 1);
         nextHeader.setPreviousHash(previousBlock.getHash());
         nextHeader.setTimestamp(System.currentTimeMillis());
         nextHeader.setVersion(VERSION);
         nextHeader.setDifficulty(this.currentDifficulty);
         nextHeader.setNonce(0); // El minero empezará a probar desde aquí
-
-        // 2. Calculamos el Merkle Root de las transacciones
         nextHeader.setMerkleRoot(body.calculateMerkleRoot());
 
-        // 3. Devolvemos el bloque "a medio hacer" para que el Minero lo complete
         return new Block(nextHeader, body);
     }
 
-    // 3. GENERAR GÉNESIS (Adaptado a las nuevas clases)
-    public Block createGenesisBlock() {
-        // ❌ MAL: Esto crea un hash distinto cada vez que arrancas el programa
-        // long timestamp = System.currentTimeMillis();
-        // String data = "Genesis " + UUID.randomUUID();
+     // TODO 4: Método para cargar y reconstruir la cadena desde disco.
+     // TODO 8: Implementar validación de integridad al leer del disco: si un bloque cargado desde archivo tiene el hash corrupto, detener el arranque del nodo.
 
-        // ✅ BIEN: Valores FIJOS (Hardcoded)
-        // Usamos una fecha congelada en el tiempo
+    private Future<Void> loadChainFromDisk(Buffer buffer) {
+        Promise<Void> promise = Promise.promise();
+        try {
+            String content = buffer.toString().trim();
+            if (content.isEmpty()) {
+                // Si el archivo está vacío (ej. alguien borró el contenido pero dejó el archivo)
+                createGenesisBlock();
+                persistBlockAsync(getLatestBlock());
+                promise.complete();
+                return promise.future();
+            }
+
+            // Separamos por líneas (cada línea es un bloque JSON)
+            String[] lines = content.split("\n");
+            for (String line : lines) {
+                if (line.trim().isEmpty()) continue;
+
+                // Reconstruimos el bloque desde JSON
+                Block b = new Block(new JsonObject(line));
+
+                // TODO 8: VALIDACIÓN DE INTEGRIDAD ESTRICTA
+
+                // Comprobación A: ¿Han alterado la cabecera o el hash final del bloque?
+                boolean isHashValid = b.getHash().equals(b.calculateHash());
+
+                // Comprobación B: ¿Han alterado alguna transacción por dentro (ej. cambiar el amount)?
+                boolean isMerkleValid = b.getHeader().getMerkleRoot().equals(b.getBody().calculateMerkleRoot());
+
+                if (!isHashValid || !isMerkleValid) {
+                    System.err.println("\n=======================================================");
+                    System.err.println("🚨 ERROR CRÍTICO: Hash corrupto en disco detectado.");
+                    System.err.println("   Bloque afectado: " + b.getHash());
+                    System.err.println("   Motivo: " + (!isHashValid ? "Cabecera/Hash alterado." : "Transacciones alteradas (Fallo de Merkle)."));
+                    System.err.println("Deteniendo el arranque del nodo por seguridad.");
+                    System.err.println("=======================================================\n");
+
+                    // ¡Esto fuerza el cierre inmediato del servidor y colapsa el nodo!
+                    System.exit(1);
+                }
+
+                //Si está bien, cargamos en memoria
+                this.chain.add(b);
+                this.blockByHash.put(b.getHash(), b); // Parte del TODO 6
+            }
+
+            System.out.println("📂 Blockchain cargada desde disco con éxito. " + chain.size() + " bloques recuperados.");
+            promise.complete();
+
+        } catch (Exception e) {
+            // Si el hacker rompió el formato JSON (ej. borró una llave)
+            System.err.println("\n🚨 ERROR CRÍTICO: Archivo de blockchain malformado.");
+            System.err.println("Detalle: " + e.getMessage());
+            System.exit(1); // Colapso forzoso
+            promise.fail(e);
+        }
+        return promise.future();
+    }
+
+    // TODO 1: Aislar esta clase. Ya no debe contener la lógica de validación de Proof of Work ni verificación de hashes al añadir un bloque.
+    // TODO 3: Modificar addBlock() para que, tras añadir a memoria, serializar y hacer append seguro al archivo en disco.
+
+    public Future<Void> addBlock(Block newBlock) {
+
+        // 1. Añadir a memoria
+        this.chain.add(newBlock);
+        this.blockByHash.put(newBlock.getHash(), newBlock); // Actualizamos el índice O(1)
+
+        // 2. TODO 3: Serializar y hacer append seguro asíncrono
+        return persistBlockAsync(newBlock);
+    }
+
+    // Método auxiliar para el TODO 3
+
+    private Future<Void> persistBlockAsync(Block block) {
+        Promise<Void> promise = Promise.promise();
+
+        // Convertimos el bloque a JSON
+        String jsonLine = block.toJson().encode() + "\n";
+        Buffer bufferLine = Buffer.buffer(jsonLine);
+
+        // Leer el archivo actual (si existe)
+        vertx.fileSystem().readFile(storagePath)
+                .onSuccess(existing -> {
+                    // Si existe, concatenamos
+                    Buffer updated = existing.appendBuffer(bufferLine);
+                    vertx.fileSystem().writeFile(storagePath, updated)
+                            .onSuccess(v -> promise.complete())
+                            .onFailure(promise::fail);
+                })
+                .onFailure(err -> {
+                    // Si no existe, creamos nuevo
+                    vertx.fileSystem().writeFile(storagePath, bufferLine)
+                            .onSuccess(v -> promise.complete())
+                            .onFailure(promise::fail);
+                });
+
+        return promise.future();
+    }
+
+    // TODO 5: Refactorizar createGenesisBlock
+    private void createGenesisBlock() {
         long index = 0L;
-        String previousHash = "0"; // El origen de los tiempos no tiene padre
-        long fixedTimestamp = 1700000000000L; // Una fecha congelada (ej: 14/11/2023)
+        String previousHash = "0";
+        long fixedTimestamp = 1700000000000L;
         long nonce = 0L;
-        int difficulty = 1; // Dificultad mínima para el génesis
+        int difficulty = 1;
 
         CoinbaseTransaction coinbaseTransaction = new CoinbaseTransaction("admin", "");
         coinbaseTransaction.setSignature("GENESIS_FIXED_SIGNATURE");
         coinbaseTransaction.setTimestamp(fixedTimestamp);
         coinbaseTransaction.setTransactionId(coinbaseTransaction.calculateHash());
 
-        System.out.println("⛏️ Coinbase values: " + coinbaseTransaction.toString());
-
-        // 2. CREAR EL CUERPO (Body)
         List<Transaction> txs = new ArrayList<>();
         txs.add(coinbaseTransaction);
         Body body = new Body(txs);
 
-
-        // IMPORTANTE: El nonce y dificultad deben ser fijos también si validas el hash del génesis
-        // (Aunque normalmente el génesis se acepta "porque sí" sin validar PoW)
         Header header = new Header(VERSION, index, previousHash, fixedTimestamp, nonce, difficulty);
-
-        // 3. BLOQUE: Construirlo con las partes fijas
         Block genesis = new Block(header, body);
 
-        System.out.println("⛏️ Genesis generado con hash: " + genesis.getHash() + " y merkle root: " + genesis.getHeader().getMerkleRoot());
-        System.out.println("⛏️ Coinbase TX ID: " + coinbaseTransaction.getTransactionId());
-        return genesis;
+        // Cargamos el génesis en la memoria
+        this.chain.add(genesis);
+        this.blockByHash.put(genesis.getHash(), genesis); // Actualizamos el índice O(1)
+
+        System.out.println("⛏️ Genesis generado localmente con hash: " + genesis.getHash());
     }
 
-    // Pequeño helper para que el Génesis nazca válido
-    private static void mineGenesis(Block block, int difficulty) {
-        String target = new String(new char[difficulty]).replace('\0', '0');
-        while(!block.calculateHash().startsWith(target)) {
-            block.getHeader().setNonce(block.getHeader().getNonce() + 1);
-        }
+    public Block getLatestBlock() {
+        if (chain.isEmpty()) return null;
+        return chain.get(chain.size() - 1);
     }
 
-    // 4. VALIDACIÓN DE INTEGRIDAD
-    public boolean isChainValid() {
-        for (int i = 1; i < chain.size(); i++) {
-            Block current = chain.get(i);
-            Block previous = chain.get(i - 1);
+    // TODO 7: Crear el método getBlockByIndex para futura sincronización
 
-            // 1. INTEGRIDAD DE DATOS (¿El hash coincide con el contenido?)
-            if (!current.getHash().equals(current.calculateHash())) {
-                System.out.println("❌ El bloque " + i + " ha sido modificado.");
-                return false;
-            }
-
-            // 2. CONTINUIDAD DE LA CADENA (¿Apunta al anterior?)
-            if (!current.getHeader().getPreviousHash().equals(previous.getHash())) {
-                System.out.println("❌ El bloque " + i + " no apunta al bloque anterior.");
-                return false;
-            }
-
-            // 3. (NUEVO) VERIFICACIÓN DE LA PRUEBA DE TRABAJO (PoW)
-            // Obtenemos la dificultad que DICE tener el bloque
-            int difficulty = current.getHeader().getDifficulty();
-
-            // Creamos el string de ceros (ej: "0000")
-            String target = new String(new char[difficulty]).replace('\0', '0');
-
-            // Comprobamos si el hash realmente cumple esa dificultad
-            if (!current.getHash().startsWith(target)) {
-                System.out.println("❌ El bloque " + i + " no ha sido minado correctamente.");
-                System.out.println("   Requerido: " + target);
-                System.out.println("   Obtenido:  " + current.getHash());
-                return false;
-            }
+    public Block getBlockByIndex(long index) {
+        if (index >= 0 && index < chain.size()) {
+            return chain.get((int) index);
         }
-        return true;
+        return null;
+    }
+
+    // TODO 9: Crear método getBlocksFromIndex para devolver sublista a nodos atrasados
+
+    public List<Block> getBlocksFromIndex(long startIndex) {
+        if (startIndex >= 0 && startIndex < chain.size()) {
+            return new ArrayList<>(chain.subList((int) startIndex, chain.size()));
+        }
+        return new ArrayList<>(); // Devuelve lista vacía si el índice no existe
+    }
+
+    public Block getBlockByHash(String hash) {
+        return this.blockByHash.get(hash);
     }
 
     public List<Block> getChain() {
