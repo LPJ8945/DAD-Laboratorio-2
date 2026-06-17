@@ -55,7 +55,7 @@ public class Transaction {
     }
 
     // SOLUCIÓN: Método de validación criptográfica
-    public boolean verifySignature() {
+   /** public boolean verifySignature() {
         // Excepción de sistema: Las CoinbaseTransactions no se verifican por ECDSA
         if (this.sender.equals("COINBASE_SYSTEM")) {
             return true;
@@ -74,7 +74,7 @@ public class Transaction {
             return false;
         }
     }
-
+**/
     /**
      * Convierte el objeto a JSON para enviarlo por el EventBus o Red.
      */
